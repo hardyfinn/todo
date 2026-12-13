@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 
 package com.hardyfinn.todotxt
 
@@ -7,6 +7,7 @@ import android.content.Intent
 import android.widget.Toast
 import android.content.SharedPreferences
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -14,9 +15,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +56,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,21 +78,28 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -95,6 +112,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -110,6 +129,17 @@ private val Red = Color(0xFFB91C1C)
 
 class MainActivity : ComponentActivity() {
     private lateinit var store: Store
+    /** Bumped by the "Add item" app-icon shortcut; the list then focuses the add bar. */
+    private val addRequests = androidx.compose.runtime.mutableIntStateOf(0)
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action == ACTION_ADD) {
+            addRequests.intValue++
+            intent.action = null
+        } else {
+            takeShared(intent)
+        }
+    }
 
     /** Text shared from another app (Keep's Send): every line becomes an item at the top. */
     private fun takeShared(intent: Intent?) {
@@ -128,7 +158,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        takeShared(intent)
+        handleIntent(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -141,7 +171,7 @@ class MainActivity : ComponentActivity() {
         store = Store(File(filesDir, "todo.txt"))
         store.load()
         store.clearDone(prefs.getInt(KEY_CLEAR, 7))
-        if (savedInstanceState == null) takeShared(intent)
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
@@ -151,22 +181,29 @@ class MainActivity : ComponentActivity() {
                     surfaceContainerLow = Color.White,
                 ),
             ) {
-                App(store, prefs)
+                App(store, prefs, addRequests.intValue)
             }
         }
     }
 }
 
+// Tick feedback (Hardy 2026-12-13): each step can be switched off on its own.
+private const val TICK_HAPTIC = true      // tiny vibration on tap
+private const val TICK_HOLD_MS = 600L     // struck-through row stays this long (0 = move at once)
+private const val TICK_FADE_MS = 250      // then fades and shrinks away (0 = no animation)
+
+private const val ACTION_ADD = "com.hardyfinn.todotxt.ADD"
 private const val KEY_CLEAR = "clearDays"
 private const val KEY_SIZE = "textSize"
 
 @Composable
-fun App(store: Store, prefs: SharedPreferences) {
+fun App(store: Store, prefs: SharedPreferences, addRequest: Int) {
     var onSettings by remember { mutableStateOf(false) }
     var textSize by remember { mutableIntStateOf(prefs.getInt(KEY_SIZE, 1)) }
     var clearDays by remember { mutableIntStateOf(prefs.getInt(KEY_CLEAR, 7)) }
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(addRequest) { if (addRequest > 0) onSettings = false }
 
     Scaffold(
         containerColor = Color.White,
@@ -189,7 +226,7 @@ fun App(store: Store, prefs: SharedPreferences) {
                     say = { msg -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(msg) } },
                 )
             } else {
-                ListScreen(store, textSize, snack, scope, onSettings = { onSettings = true })
+                ListScreen(store, textSize, snack, scope, addRequest, onSettings = { onSettings = true })
             }
         }
     }
@@ -205,7 +242,23 @@ private fun undoable(scope: CoroutineScope, snack: SnackbarHostState, store: Sto
 }
 
 @Composable
-fun ListScreen(store: Store, textSize: Int, snack: SnackbarHostState, scope: CoroutineScope, onSettings: () -> Unit) {
+fun ListScreen(
+    store: Store,
+    textSize: Int,
+    snack: SnackbarHostState,
+    scope: CoroutineScope,
+    addRequest: Int,
+    onSettings: () -> Unit,
+) {
+    val addFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(addRequest) {
+        if (addRequest > 0) {
+            delay(150)
+            runCatching { addFocus.requestFocus() }
+            keyboard?.show()
+        }
+    }
     val fs: TextUnit = listOf(13, 14, 16)[textSize].sp
     val rowH: Dp = listOf(30, 32, 36)[textSize].dp
     val rowPx = with(LocalDensity.current) { rowH.toPx() }
@@ -217,31 +270,78 @@ fun ListScreen(store: Store, textSize: Int, snack: SnackbarHostState, scope: Cor
     var editing by remember { mutableStateOf<Item?>(null) }
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    val heights = remember { mutableMapOf<Long, Int>() }
 
+    var tagFilter by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     if (searching) BackHandler { searching = false; query = "" }
+    if (tagFilter != null && !searching) BackHandler { tagFilter = null }
+    val pickTag: (String) -> Unit = { t -> tagFilter = if (tagFilter == t) null else t }
 
-    fun matches(i: Item) = query.isBlank() ||
-        i.text.contains(query.trim(), ignoreCase = true) || i.tag.contains(query.trim().removePrefix("#"), ignoreCase = true)
+    fun matches(i: Item) = (tagFilter == null || i.tag == tagFilter) && (query.isBlank() ||
+        i.text.contains(query.trim(), ignoreCase = true) || i.tag.contains(query.trim().removePrefix("#"), ignoreCase = true))
 
     val open = store.items.filter { !it.done && matches(it) }
     val done = store.items.filter { it.done && matches(it) }
     val totalOpen = store.items.count { !it.done }
     val totalDone = store.items.size - totalOpen
 
+    // Ticking: box fills and text is struck through, then the row fades and shrinks, then moves to Done.
+    // Tapping the box again during the hold cancels it.
+    val view = LocalView.current
+    val ticking = remember { mutableStateMapOf<Long, Int>() }   // 1 = struck, 2 = leaving
+    val tickJobs = remember { mutableMapOf<Long, Job>() }
     val tick: (Item) -> Unit = { item ->
-        val snap = store.snapshot()
-        store.toggle(item.id)
-        if (!item.done) undoable(scope, snack, store, "Done: ${item.text}", snap)
+        if (TICK_HAPTIC) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (item.done) {
+            store.toggle(item.id)
+        } else if (ticking.containsKey(item.id)) {
+            tickJobs.remove(item.id)?.cancel()
+            ticking.remove(item.id)
+        } else {
+            ticking[item.id] = 1
+            tickJobs[item.id] = scope.launch {
+                delay(TICK_HOLD_MS)
+                if (TICK_FADE_MS > 0) {
+                    ticking[item.id] = 2
+                    delay(TICK_FADE_MS + 20L)
+                }
+                tickJobs.remove(item.id)
+                ticking.remove(item.id)
+                if (store.items.none { it.id == item.id }) return@launch
+                val snap = store.snapshot()
+                store.toggle(item.id)
+                undoable(scope, snack, store, "Done: ${item.text}", snap)
+            }
+        }
     }
     val remove: (Item) -> Unit = { item ->
         val snap = store.snapshot()
         store.delete(item.id)
         undoable(scope, snack, store, "Deleted: ${item.text}", snap)
     }
+    // Duplicate warning: same text (ignoring case and spaces) already open -> not added unless "ADD ANYWAY";
+    // already in Done -> offer to bring it back instead.
     fun addDraft() {
-        if (draft.isNotBlank()) {
-            store.add(draft)
-            draft = ""
+        if (draft.isBlank()) return
+        val raw = draft
+        val key = Store.splitTag(raw).first.lowercase().replace(Regex("""\s+"""), " ")
+        val twin = store.items.firstOrNull { it.text.lowercase().replace(Regex("""\s+"""), " ") == key }
+        draft = ""
+        if (twin == null) {
+            store.add(raw)
+            return
+        }
+        scope.launch {
+            snack.currentSnackbarData?.dismiss()
+            val r = snack.showSnackbar(
+                if (twin.done) "In Done: ${twin.text}" else "Already on the list: ${twin.text}",
+                actionLabel = if (twin.done) "BRING BACK" else "ADD ANYWAY",
+                duration = SnackbarDuration.Short,
+            )
+            if (r == SnackbarResult.ActionPerformed) {
+                if (twin.done) store.toggle(twin.id) else store.add(raw)
+            }
         }
     }
 
@@ -277,6 +377,21 @@ fun ListScreen(store: Store, textSize: Int, snack: SnackbarHostState, scope: Cor
             }
         }
         HorizontalDivider(color = Line)
+        tagFilter?.let { t ->
+            Row(
+                Modifier.fillMaxWidth().height(40.dp).background(TagBg).padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("#$t only", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TagInk, modifier = Modifier.weight(1f))
+                // Share or email the open items with this tag (☐ lines, so they import back into todo.txt too).
+                TextButton(onClick = {
+                    val lines = store.items.filter { !it.done && it.tag == t }.joinToString("\n") { "☐ " + it.text }
+                    shareText(context, "#$t", lines)
+                }) { Text("Share", color = TagInk, fontWeight = FontWeight.SemiBold) }
+                TextButton(onClick = { tagFilter = null }) { Text("Show all ✕", color = TagInk) }
+            }
+            HorizontalDivider(color = Line)
+        }
 
         // Add bar: new items go to the top, right under it.
         Row(
@@ -290,7 +405,7 @@ fun ListScreen(store: Store, textSize: Int, snack: SnackbarHostState, scope: Cor
                 onChange = { draft = it },
                 hint = "Add item  (#tag optional)",
                 fs = fs,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(addFocus),
                 onDone = { addDraft() },
             )
             TextButton(onClick = { addDraft() }) { Text("Add", fontWeight = FontWeight.SemiBold) }
@@ -300,7 +415,7 @@ fun ListScreen(store: Store, textSize: Int, snack: SnackbarHostState, scope: Cor
         LazyColumn(Modifier.weight(1f).fillMaxWidth().imePadding()) {
             items(open, key = { it.id }) { item ->
                 val dragging = draggingId == item.id
-                val handle = if (searching) null else Modifier.pointerInput(item.id, rowPx) {
+                val handle = if (searching || tagFilter != null) null else Modifier.pointerInput(item.id, rowPx) {
                     detectDragGestures(
                         onDragStart = { draggingId = item.id; dragOffset = 0f },
                         onDragEnd = { draggingId = null; dragOffset = 0f; store.save() },
@@ -309,31 +424,47 @@ fun ListScreen(store: Store, textSize: Int, snack: SnackbarHostState, scope: Cor
                             change.consume()
                             dragOffset += amount.y
                             val idx = store.items.indexOfFirst { it.id == item.id }
-                            if (dragOffset > rowPx / 2 && idx >= 0 && idx + 1 < store.firstDoneIndex()) {
+                            val nextH = store.items.getOrNull(idx + 1)?.let { heights[it.id] }?.toFloat() ?: rowPx
+                            val prevH = store.items.getOrNull(idx - 1)?.let { heights[it.id] }?.toFloat() ?: rowPx
+                            if (dragOffset > nextH / 2 && idx >= 0 && idx + 1 < store.firstDoneIndex()) {
                                 store.swap(idx, idx + 1)
-                                dragOffset -= rowPx
-                            } else if (dragOffset < -rowPx / 2 && idx > 0) {
+                                dragOffset -= nextH
+                            } else if (dragOffset < -prevH / 2 && idx > 0) {
                                 store.swap(idx, idx - 1)
-                                dragOffset += rowPx
+                                dragOffset += prevH
                             }
                         },
                     )
                 }
                 Box(
                     Modifier
+                        .onSizeChanged { heights[item.id] = it.height }
                         .zIndex(if (dragging) 1f else 0f)
                         .graphicsLayer {
                             translationY = if (dragging) dragOffset else 0f
                             shadowElevation = if (dragging) 6f else 0f
                         },
                 ) {
-                    SwipeRow(onDelete = { remove(item) }) {
-                        ItemRow(
-                            item = item, fs = fs, rowH = rowH,
-                            onTick = { tick(item) },
-                            onOpen = { editing = item },
-                            handle = handle,
-                        )
+                    val phase = ticking[item.id] ?: 0
+                    AnimatedVisibility(
+                        visible = phase < 2,
+                        exit = fadeOut(tween(TICK_FADE_MS)) + shrinkVertically(tween(TICK_FADE_MS)),
+                    ) {
+                        SwipeRow(onDelete = { remove(item) }) {
+                            ItemRow(
+                                item = if (phase > 0) item.copy(done = true) else item,
+                                fs = fs, rowH = rowH,
+                                onTick = { tick(item) },
+                                onOpen = { editing = item },
+                                menu = listOf(
+                                    "Move to top" to { store.moveToTop(item.id) },
+                                    "Move to bottom" to { store.moveToBottom(item.id) },
+                                    "Share" to { shareText(context, item.text, item.text) },
+                                ),
+                                handle = handle,
+                                onTag = pickTag,
+                            )
+                        }
                     }
                 }
             }
@@ -355,7 +486,9 @@ fun ListScreen(store: Store, textSize: Int, snack: SnackbarHostState, scope: Cor
                             item = item, fs = (fs.value - 1).sp, rowH = rowH - 2.dp,
                             onTick = { tick(item) },
                             onOpen = { editing = item },
+                            menu = listOf("Share" to { shareText(context, item.text, item.text) }),
                             handle = null,
+                            onTag = pickTag,
                         )
                     }
                 }
@@ -405,12 +538,28 @@ fun ItemRow(
     onTick: () -> Unit,
     onOpen: () -> Unit,
     handle: Modifier?,
+    onTag: (String) -> Unit = {},
+    menu: List<Pair<String, () -> Unit>> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
+    // Long text wraps; the box, tag and handle stay lined up with the first line.
+    val lineH = fs * 1.4f
+    val linePx = with(LocalDensity.current) { lineH.toDp() }
+    val padV = ((rowH - linePx) / 2).coerceAtLeast(2.dp)
     Row(
-        modifier.fillMaxWidth().height(rowH).background(Color.White).clickable(onClick = onOpen),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier.fillMaxWidth().heightIn(min = rowH).background(Color.White).combinedClickable(
+            onClick = onOpen,
+            onLongClick = if (menu.isEmpty()) null else ({ menuOpen = true }),
+        ),
+        verticalAlignment = Alignment.Top,
     ) {
+        // Long-press menu (Move to top / bottom, Share).
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            for ((label, action) in menu) {
+                DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; action() })
+            }
+        }
         Box(
             Modifier.width(40.dp).height(rowH).clickable(onClick = onTick),
             contentAlignment = Alignment.Center,
@@ -429,11 +578,12 @@ fun ItemRow(
             fontSize = fs,
             color = if (item.done) Faint else Ink,
             textDecoration = if (item.done) TextDecoration.LineThrough else null,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            lineHeight = lineH,
+            modifier = Modifier.weight(1f).padding(vertical = padV),
         )
         if (item.tag.isNotEmpty()) {
+            // Tap the tag to show only items with that tag; tap again (or the bar at the top) to show all.
+            Box(Modifier.height(rowH).clickable { onTag(item.tag) }, contentAlignment = Alignment.Center) {
             Text(
                 item.tag,
                 fontSize = 11.sp,
@@ -444,6 +594,7 @@ fun ItemRow(
                     .background(if (item.done) Bar else TagBg, RoundedCornerShape(4.dp))
                     .padding(horizontal = 6.dp, vertical = 1.dp),
             )
+            }
         }
         if (handle != null) {
             Icon(
@@ -623,4 +774,14 @@ private fun ActionRow(title: String, sub: String, onClick: () -> Unit) {
         Text(sub, fontSize = 12.sp, color = Grey)
     }
     HorizontalDivider(color = Line)
+}
+
+/** Opens Android's share menu (email, messages, Keep...) with plain text. */
+fun shareText(context: Context, subject: String, text: String) {
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(send, "Share"))
 }

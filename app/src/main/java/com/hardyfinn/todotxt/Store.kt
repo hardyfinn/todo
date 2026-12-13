@@ -77,6 +77,22 @@ class Store(private val file: File) {
         save()
     }
 
+    fun moveToTop(id: Long) {
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx < 0 || items[idx].done) return
+        items.add(0, items.removeAt(idx))
+        save()
+    }
+
+    /** Bottom of the open items (just above Done). */
+    fun moveToBottom(id: Long) {
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx < 0 || items[idx].done) return
+        val item = items.removeAt(idx)
+        items.add(firstDoneIndex(), item)
+        save()
+    }
+
     fun delete(id: Long) {
         items.removeAll { it.id == id }
         save()
