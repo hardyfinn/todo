@@ -15,7 +15,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -446,7 +445,7 @@ fun ListScreen(
                         },
                 ) {
                     val phase = ticking[item.id] ?: 0
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = phase < 2,
                         exit = fadeOut(tween(TICK_FADE_MS)) + shrinkVertically(tween(TICK_FADE_MS)),
                     ) {
