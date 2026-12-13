@@ -57,11 +57,14 @@ class Store(private val file: File) {
         save()
     }
 
-    fun add(raw: String) {
+    /** Adds at the top; [defaultTag] is used when the text has no #tag. Returns the new item's id. */
+    fun add(raw: String, defaultTag: String = ""): Long? {
         val (text, tag) = splitTag(raw)
-        if (text.isEmpty()) return
-        items.add(0, Item(nextId++, text, tag, false, ""))
+        if (text.isEmpty()) return null
+        val id = nextId++
+        items.add(0, Item(id, text, tag.ifEmpty { cleanTag(defaultTag) }, false, ""))
         save()
+        return id
     }
 
     /** Tick moves an item to the top of Done; untick moves it to the top of the list. */

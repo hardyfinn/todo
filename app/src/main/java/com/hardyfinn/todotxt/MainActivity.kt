@@ -15,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -24,6 +25,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +44,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -86,10 +90,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -103,6 +110,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -113,6 +121,7 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -194,11 +203,13 @@ private const val TICK_FADE_MS = 250      // then fades and shrinks away (0 = no
 private const val ACTION_ADD = "com.hardyfinn.todotxt.ADD"
 private const val KEY_CLEAR = "clearDays"
 private const val KEY_SIZE = "textSize"
+private const val KEY_LINES = "rowLines"
 
 @Composable
 fun App(store: Store, prefs: SharedPreferences, addRequest: Int) {
     var onSettings by remember { mutableStateOf(false) }
     var textSize by remember { mutableIntStateOf(prefs.getInt(KEY_SIZE, 1)) }
+    var rowLines by remember { mutableStateOf(prefs.getBoolean(KEY_LINES, false)) }
     var clearDays by remember { mutableIntStateOf(prefs.getInt(KEY_CLEAR, 7)) }
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -216,6 +227,8 @@ fun App(store: Store, prefs: SharedPreferences, addRequest: Int) {
                     textSize = textSize,
                     clearDays = clearDays,
                     onTextSize = { textSize = it; prefs.edit().putInt(KEY_SIZE, it).apply() },
+                    rowLines = rowLines,
+                    onRowLines = { rowLines = it; prefs.edit().putBoolean(KEY_LINES, it).apply() },
                     onClearDays = {
                         clearDays = it
                         prefs.edit().putInt(KEY_CLEAR, it).apply()
@@ -225,7 +238,7 @@ fun App(store: Store, prefs: SharedPreferences, addRequest: Int) {
                     say = { msg -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(msg) } },
                 )
             } else {
-                ListScreen(store, textSize, snack, scope, addRequest, onSettings = { onSettings = true })
+                ListScreen(store, textSize, rowLines, snack, scope, addRequest, onSettings = { onSettings = true })
             }
         }
     }
@@ -244,6 +257,7 @@ private fun undoable(scope: CoroutineScope, snack: SnackbarHostState, store: Sto
 fun ListScreen(
     store: Store,
     textSize: Int,
+    rowLines: Boolean,
     snack: SnackbarHostState,
     scope: CoroutineScope,
     addRequest: Int,
@@ -270,6 +284,7 @@ fun ListScreen(
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val heights = remember { mutableMapOf<Long, Int>() }
+    val listState = rememberLazyListState()
 
     var tagFilter by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -319,6 +334,67 @@ fun ListScreen(
         store.delete(item.id)
         undoable(scope, snack, store, "Deleted: ${item.text}", snap)
     }
+    // Dragging: swap with a neighbour once the row passes half of it. List positions equal store positions
+    // here because drag is only on when nothing is filtered.
+    fun trySwap(id: Long) {
+        val idx = store.items.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val nextH = store.items.getOrNull(idx + 1)?.let { heights[it.id] }?.toFloat() ?: rowPx
+        val prevH = store.items.getOrNull(idx - 1)?.let { heights[it.id] }?.toFloat() ?: rowPx
+        val target = when {
+            dragOffset > nextH / 2 && idx + 1 < store.firstDoneIndex() -> idx + 1
+            dragOffset < -prevH / 2 && idx > 0 -> idx - 1
+            else -> return
+        }
+        // The list holds on to its first visible row; keep the view still when that row takes part in the swap.
+        val first = listState.firstVisibleItemIndex
+        val firstOffset = listState.firstVisibleItemScrollOffset
+        store.swap(idx, target)
+        dragOffset += if (target > idx) -nextH else prevH
+        if (idx == first || target == first) scope.launch { listState.scrollToItem(first, firstOffset) }
+    }
+
+    // Auto-scroll while a dragged row is held near the top or bottom edge; faster the closer it gets.
+    val edgePx = with(LocalDensity.current) { 56.dp.toPx() }
+    val maxStep = with(LocalDensity.current) { 14.dp.toPx() }
+    LaunchedEffect(draggingId) {
+        val id = draggingId ?: return@LaunchedEffect
+        while (isActive && draggingId == id) {
+            val info = listState.layoutInfo
+            val row = info.visibleItemsInfo.firstOrNull { it.key == id }
+            if (row != null) {
+                val top = row.offset + dragOffset - info.viewportStartOffset
+                val bottom = row.offset + row.size + dragOffset
+                val step = when {
+                    top < edgePx -> -maxStep * ((edgePx - top) / edgePx).coerceIn(0f, 1f)
+                    bottom > info.viewportEndOffset - edgePx ->
+                        maxStep * ((bottom - (info.viewportEndOffset - edgePx)) / edgePx).coerceIn(0f, 1f)
+                    else -> 0f
+                }
+                if (step != 0f) {
+                    val used = listState.scrollBy(step)
+                    dragOffset += used
+                    trySwap(id)
+                }
+            }
+            withFrameNanos { }
+        }
+    }
+
+    // After adding: jump to the top so the new item is in view, and flash it briefly.
+    // (A list keeps its place when something is added above, so without this the new row can sit just out of sight.)
+    var flashId by remember { mutableStateOf<Long?>(null) }
+    fun showNew(id: Long?) {
+        if (id == null) return
+        if (query.isNotBlank()) query = ""
+        flashId = id
+        scope.launch {
+            listState.animateScrollToItem(0)
+            delay(900)
+            if (flashId == id) flashId = null
+        }
+    }
+
     // Duplicate warning: same text (ignoring case and spaces) already open -> not added unless "ADD ANYWAY";
     // already in Done -> offer to bring it back instead.
     fun addDraft() {
@@ -328,7 +404,7 @@ fun ListScreen(
         val twin = store.items.firstOrNull { it.text.lowercase().replace(Regex("""\s+"""), " ") == key }
         draft = ""
         if (twin == null) {
-            store.add(raw)
+            showNew(store.add(raw, tagFilter.orEmpty()))
             return
         }
         scope.launch {
@@ -339,7 +415,7 @@ fun ListScreen(
                 duration = SnackbarDuration.Short,
             )
             if (r == SnackbarResult.ActionPerformed) {
-                if (twin.done) store.toggle(twin.id) else store.add(raw)
+                if (twin.done) { store.toggle(twin.id); showNew(twin.id) } else showNew(store.add(raw, tagFilter.orEmpty()))
             }
         }
     }
@@ -363,9 +439,15 @@ fun ListScreen(
                     Icon(Icons.Filled.Close, contentDescription = "Close search", tint = Ink)
                 }
             } else {
-                Text("todo.txt", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
-                Spacer(Modifier.width(8.dp))
-                Text("$totalOpen · $totalDone done", fontSize = 12.sp, color = Grey)
+                // Tap the title to jump to the top of the list.
+                Row(
+                    Modifier.fillMaxHeight().clickable { scope.launch { listState.animateScrollToItem(0) } },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("todo.txt", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Spacer(Modifier.width(8.dp))
+                    Text("$totalOpen · $totalDone done", fontSize = 12.sp, color = Grey)
+                }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { searching = true }) {
                     Icon(Icons.Filled.Search, contentDescription = "Search", tint = Ink)
@@ -411,7 +493,7 @@ fun ListScreen(
         }
         HorizontalDivider(color = Line)
 
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().imePadding()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().imePadding(), state = listState) {
             items(open, key = { it.id }) { item ->
                 val dragging = draggingId == item.id
                 val handle = if (searching || tagFilter != null) null else Modifier.pointerInput(item.id, rowPx) {
@@ -422,16 +504,7 @@ fun ListScreen(
                         onDrag = { change, amount ->
                             change.consume()
                             dragOffset += amount.y
-                            val idx = store.items.indexOfFirst { it.id == item.id }
-                            val nextH = store.items.getOrNull(idx + 1)?.let { heights[it.id] }?.toFloat() ?: rowPx
-                            val prevH = store.items.getOrNull(idx - 1)?.let { heights[it.id] }?.toFloat() ?: rowPx
-                            if (dragOffset > nextH / 2 && idx >= 0 && idx + 1 < store.firstDoneIndex()) {
-                                store.swap(idx, idx + 1)
-                                dragOffset -= nextH
-                            } else if (dragOffset < -prevH / 2 && idx > 0) {
-                                store.swap(idx, idx - 1)
-                                dragOffset += prevH
-                            }
+                            trySwap(item.id)
                         },
                     )
                 }
@@ -452,6 +525,8 @@ fun ListScreen(
                         SwipeRow(onDelete = { remove(item) }) {
                             ItemRow(
                                 item = if (phase > 0) item.copy(done = true) else item,
+                                lines = rowLines,
+                                flash = flashId == item.id,
                                 fs = fs, rowH = rowH,
                                 onTick = { tick(item) },
                                 onOpen = { editing = item },
@@ -465,6 +540,16 @@ fun ListScreen(
                             )
                         }
                     }
+                }
+            }
+            if (open.isEmpty()) {
+                item(key = "empty") {
+                    Text(
+                        if (query.isNotBlank() || tagFilter != null) "No matches" else "Nothing to do 🎉",
+                        fontSize = 15.sp, color = Grey,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
             item(key = "done-header") {
@@ -483,6 +568,7 @@ fun ListScreen(
                     SwipeRow(onDelete = { remove(item) }) {
                         ItemRow(
                             item = item, fs = (fs.value - 1).sp, rowH = rowH - 2.dp,
+                            lines = rowLines,
                             onTick = { tick(item) },
                             onOpen = { editing = item },
                             menu = listOf("Share" to { shareText(context, item.text, item.text) }),
@@ -539,15 +625,24 @@ fun ItemRow(
     handle: Modifier?,
     onTag: (String) -> Unit = {},
     menu: List<Pair<String, () -> Unit>> = emptyList(),
+    flash: Boolean = false,
+    lines: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val bg by animateColorAsState(if (flash) Color(0xFFFEF3C7) else Color.White, tween(if (flash) 120 else 700), label = "flash")
     var menuOpen by remember { mutableStateOf(false) }
     // Long text wraps; the box, tag and handle stay lined up with the first line.
     val lineH = fs * 1.4f
     val linePx = with(LocalDensity.current) { lineH.toDp() }
     val padV = ((rowH - linePx) / 2).coerceAtLeast(2.dp)
     Row(
-        modifier.fillMaxWidth().heightIn(min = rowH).background(Color.White).combinedClickable(
+        modifier.fillMaxWidth().heightIn(min = rowH).background(bg)
+            .then(
+                if (lines) Modifier.drawBehind {
+                    val y = size.height - 0.5f
+                    drawLine(Color(0xFFF0F1F3), Offset(12.dp.toPx(), y), Offset(size.width, y), strokeWidth = 1f)
+                } else Modifier,
+            ).combinedClickable(
             onClick = onOpen,
             onLongClick = if (menu.isEmpty()) null else ({ menuOpen = true }),
         ),
@@ -560,7 +655,7 @@ fun ItemRow(
             }
         }
         Box(
-            Modifier.width(40.dp).height(rowH).clickable(onClick = onTick),
+            Modifier.width(48.dp).height(rowH).clickable(onClick = onTick),
             contentAlignment = Alignment.Center,
         ) {
             if (item.done) {
@@ -703,6 +798,8 @@ fun SettingsScreen(
     textSize: Int,
     clearDays: Int,
     onTextSize: (Int) -> Unit,
+    rowLines: Boolean,
+    onRowLines: (Boolean) -> Unit,
     onClearDays: (Int) -> Unit,
     onBack: () -> Unit,
     say: (String) -> Unit,
@@ -743,6 +840,12 @@ fun SettingsScreen(
                 listOf("Small", "Normal", "Large").forEachIndexed { i, name ->
                     FilterChip(selected = textSize == i, onClick = { onTextSize(i) }, label = { Text(name) })
                 }
+            }
+        }
+        Section("Row lines") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = !rowLines, onClick = { onRowLines(false) }, label = { Text("Off") })
+                FilterChip(selected = rowLines, onClick = { onRowLines(true) }, label = { Text("Faint lines") })
             }
         }
         ActionRow("Export to file", "Saves the list as a .txt file wherever you choose") { exporter.launch("todo.txt") }
