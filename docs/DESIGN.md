@@ -22,6 +22,8 @@
 - Long-press drag handle: reorder.
 - Search filters the list as you type.
 
-## Open
-- Tech: Kotlin + Jetpack Compose + Room (or a small JSON file) suggested; minimal dependencies.
-- App name.
+## Build
+- App name: **todo.txt** (Hardy, 2026-12-13). Package com.hardyfinn.todotxt.
+- Kotlin + Jetpack Compose, one Activity, no permissions. The list is a plain todo.txt-style file in app storage
+  (`x 2026-12-13 ` prefix marks done items, ` #tag` at the end is the tag). Export/Import use the system file picker.
+- Search filters by text or tag. Text size setting (Small/Normal/Large) scales rows 30/32/36 dp.

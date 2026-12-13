@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 108dp canvas, art kept inside the 66dp safe zone (21..87). Three ticked/unticked rows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#1D4ED8" android:pathData="M32,36h8v8h-8z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="1.6" android:pathData="M33.8,40 l1.8,1.8 l3,-3.4" />
+    <path android:fillColor="#111827" android:pathData="M45,38.5h31v3h-31z" />
+    <path android:strokeColor="#111827" android:strokeWidth="1.6" android:pathData="M32.8,50.8h6.4v6.4h-6.4z" />
+    <path android:fillColor="#111827" android:pathData="M45,52.5h26v3h-26z" />
+    <path android:strokeColor="#111827" android:strokeWidth="1.6" android:pathData="M32.8,64.8h6.4v6.4h-6.4z" />
+    <path android:fillColor="#111827" android:pathData="M45,66.5h29v3h-29z" />
+</vector>
