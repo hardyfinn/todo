@@ -3,6 +3,8 @@
 package com.hardyfinn.todotxt
 
 import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -107,6 +109,28 @@ private val TagBg = Color(0xFFEFF6FF)
 private val Red = Color(0xFFB91C1C)
 
 class MainActivity : ComponentActivity() {
+    private lateinit var store: Store
+
+    /** Text shared from another app (Keep's Send): every line becomes an item at the top. */
+    private fun takeShared(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        var text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        // Keep puts the note title on the first line; drop it when it matches the subject.
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+        val lines = text.lines()
+        if (subject.isNotEmpty() && lines.firstOrNull()?.trim() == subject) {
+            text = lines.drop(1).joinToString("\n")
+        }
+        val n = store.import(text)
+        Toast.makeText(this, "Added $n item" + (if (n == 1) "" else "s"), Toast.LENGTH_SHORT).show()
+        intent.action = null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeShared(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -114,9 +138,10 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        val store = Store(File(filesDir, "todo.txt"))
+        store = Store(File(filesDir, "todo.txt"))
         store.load()
         store.clearDone(prefs.getInt(KEY_CLEAR, 7))
+        if (savedInstanceState == null) takeShared(intent)
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
