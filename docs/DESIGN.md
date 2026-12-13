@@ -18,7 +18,7 @@
 ## Interactions
 - Tap checkbox: tick (to Done) / untick (to top).
 - Tap item: edit sheet.
-- Swipe left: delete with Undo.
+- Delete: long-press menu or the edit sheet, with Undo (no swipe: too easy to trigger, Hardy).
 - Long-press drag handle: reorder.
 - Search filters the list as you type.
 

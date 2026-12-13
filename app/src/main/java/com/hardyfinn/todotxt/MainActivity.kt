@@ -73,13 +73,10 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -522,7 +519,7 @@ fun ListScreen(
                         visible = phase < 2,
                         exit = fadeOut(tween(TICK_FADE_MS)) + shrinkVertically(tween(TICK_FADE_MS)),
                     ) {
-                        SwipeRow(onDelete = { remove(item) }) {
+                        Box {
                             ItemRow(
                                 item = if (phase > 0) item.copy(done = true) else item,
                                 lines = rowLines,
@@ -534,6 +531,7 @@ fun ListScreen(
                                     "Move to top" to { store.moveToTop(item.id) },
                                     "Move to bottom" to { store.moveToBottom(item.id) },
                                     "Share" to { shareText(context, item.text, item.text) },
+                                    "Delete" to { remove(item) },
                                 ),
                                 handle = handle,
                                 onTag = pickTag,
@@ -565,13 +563,16 @@ fun ListScreen(
             }
             if (showDone) {
                 items(done, key = { it.id }) { item ->
-                    SwipeRow(onDelete = { remove(item) }) {
+                    Box {
                         ItemRow(
                             item = item, fs = (fs.value - 1).sp, rowH = rowH - 2.dp,
                             lines = rowLines,
                             onTick = { tick(item) },
                             onOpen = { editing = item },
-                            menu = listOf("Share" to { shareText(context, item.text, item.text) }),
+                            menu = listOf(
+                                "Share" to { shareText(context, item.text, item.text) },
+                                "Delete" to { remove(item) },
+                            ),
                             handle = null,
                             onTag = pickTag,
                         )
@@ -594,25 +595,6 @@ fun ListScreen(
             onDelete = { editing = null; remove(item) },
         )
     }
-}
-
-@Composable
-fun SwipeRow(onDelete: () -> Unit, content: @Composable () -> Unit) {
-    val state = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) { onDelete(); true } else false
-        },
-    )
-    SwipeToDismissBox(
-        state = state,
-        enableDismissFromStartToEnd = false,
-        backgroundContent = {
-            Box(
-                Modifier.fillMaxSize().background(Color(0xFFFEE2E2)).padding(end = 16.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) { Text("Delete", color = Red, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-        },
-    ) { content() }
 }
 
 @Composable
