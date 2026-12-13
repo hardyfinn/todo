@@ -1,0 +1,27 @@
+# Design (agreed 2026-12-13)
+
+## Decisions
+- One list only. No list switcher, no drawer, no rail.
+- Dense rows: 32 px, one line per item, ellipsis if too long. 14 px text.
+- Light theme only.
+- New items go at the top.
+- Optional small tag per item (free text, e.g. `car`, `home`, `post`), shown as a small pill on the right. No due dates, no reminders.
+- Ticking an item moves it to a foldable **Done** section below the list (most recent first), with a 4 s Undo bar. Unticking returns it to the top.
+- No home-screen widget.
+- Local storage only. No account, no sync, no INTERNET permission.
+
+## Screens
+1. **List**: header (title "To do", open/done counts, search, menu). Add bar directly under the header: type and press Enter. `#word` at the end of the text sets the tag. Rows: checkbox (36 px tap area), text, tag, drag handle.
+2. **Edit sheet** (tap an item): text, tag (chips of tags already used, or new), Delete / Cancel / Save.
+3. **Settings**: clear done items (7 days default / 1 day / never / now), text size, export to .txt, import .txt or Google Keep Takeout.
+
+## Interactions
+- Tap checkbox: tick (to Done) / untick (to top).
+- Tap item: edit sheet.
+- Swipe left: delete with Undo.
+- Long-press drag handle: reorder.
+- Search filters the list as you type.
+
+## Open
+- Tech: Kotlin + Jetpack Compose + Room (or a small JSON file) suggested; minimal dependencies.
+- App name.
