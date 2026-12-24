@@ -32,7 +32,7 @@ class Store(private val file: File) {
     fun load() {
         items.clear()
         if (file.exists()) {
-            val parsed = file.readLines().mapNotNull { parse(it) }
+            val parsed = file.readLines().mapNotNull { if (it.isBlank()) Item(nextId++, "", "", false, "") else parse(it) }
             items.addAll(parsed.filter { !it.done })
             items.addAll(parsed.filter { it.done })
         }
@@ -70,7 +70,7 @@ class Store(private val file: File) {
     /** Tick moves an item to the top of Done; untick moves it to the top of the list. */
     fun toggle(id: Long) {
         val idx = items.indexOfFirst { it.id == id }
-        if (idx < 0) return
+        if (idx < 0 || items[idx].text.isEmpty()) return
         val item = items.removeAt(idx)
         if (item.done) {
             items.add(0, item.copy(done = false, doneDate = ""))
@@ -78,6 +78,22 @@ class Store(private val file: File) {
             items.add(firstDoneIndex(), item.copy(done = true, doneDate = today()))
         }
         save()
+    }
+
+    /** Adds a blank line (a divider) at the top. */
+    fun addBlank(): Long {
+        val id = nextId++
+        items.add(0, Item(id, "", "", false, ""))
+        save()
+        return id
+    }
+
+    /** Drag-to-reorder step: put [fromId] where [toId] is. Only between open items; saved when the drag ends. */
+    fun move(fromId: Long, toId: Long) {
+        val from = items.indexOfFirst { it.id == fromId }
+        val to = items.indexOfFirst { it.id == toId }
+        if (from < 0 || to < 0 || items[from].done || items[to].done) return
+        items.add(to, items.removeAt(from))
     }
 
     fun moveToTop(id: Long) {
@@ -164,7 +180,7 @@ class Store(private val file: File) {
         return Item(nextId++, text, tag, done, if (done && date.isEmpty()) today() else date)
     }
 
-    private fun format(i: Item): String = buildString {
+    private fun format(i: Item): String = if (i.text.isEmpty()) "" else buildString {
         if (i.done) append("x ").append(i.doneDate).append(' ')
         append(i.text)
         if (i.tag.isNotEmpty()) append(" #").append(i.tag)

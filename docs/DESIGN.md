@@ -19,7 +19,8 @@
 - Tap checkbox: tick (to Done) / untick (to top).
 - Tap item: edit sheet.
 - Delete: long-press menu or the edit sheet, with Undo (no swipe: too easy to trigger, Hardy).
-- Long-press drag handle: reorder.
+- Drag the handle to reorder (Reorderable library: edge auto-scroll, long drags, first row).
+- Empty Add inserts a blank line, a divider for chunking the list (stored as an empty line in todo.txt; hidden while searching/filtering; long-press to move or delete).
 - Search filters the list as you type.
 
 ## Build

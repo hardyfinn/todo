@@ -24,8 +24,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,14 +78,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -97,8 +93,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -114,11 +108,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CoroutineScope
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -271,16 +265,12 @@ fun ListScreen(
     }
     val fs: TextUnit = listOf(13, 14, 16)[textSize].sp
     val rowH: Dp = listOf(30, 32, 36)[textSize].dp
-    val rowPx = with(LocalDensity.current) { rowH.toPx() }
 
     var draft by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showDone by remember { mutableStateOf(true) }
     var editing by remember { mutableStateOf<Item?>(null) }
-    var draggingId by remember { mutableStateOf<Long?>(null) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    val heights = remember { mutableMapOf<Long, Int>() }
     val listState = rememberLazyListState()
 
     var tagFilter by remember { mutableStateOf<String?>(null) }
@@ -289,13 +279,14 @@ fun ListScreen(
     if (tagFilter != null && !searching) BackHandler { tagFilter = null }
     val pickTag: (String) -> Unit = { t -> tagFilter = if (tagFilter == t) null else t }
 
-    fun matches(i: Item) = (tagFilter == null || i.tag == tagFilter) && (query.isBlank() ||
+    fun matches(i: Item) = (i.text.isNotEmpty() || (tagFilter == null && query.isBlank())) &&
+        (tagFilter == null || i.tag == tagFilter) && (query.isBlank() ||
         i.text.contains(query.trim(), ignoreCase = true) || i.tag.contains(query.trim().removePrefix("#"), ignoreCase = true))
 
     val open = store.items.filter { !it.done && matches(it) }
     val done = store.items.filter { it.done && matches(it) }
-    val totalOpen = store.items.count { !it.done }
-    val totalDone = store.items.size - totalOpen
+    val totalOpen = store.items.count { !it.done && it.text.isNotEmpty() }
+    val totalDone = store.items.count { it.done }
 
     // Ticking: box fills and text is struck through, then the row fades and shrinks, then moves to Done.
     // Tapping the box again during the hold cancels it.
@@ -329,53 +320,14 @@ fun ListScreen(
     val remove: (Item) -> Unit = { item ->
         val snap = store.snapshot()
         store.delete(item.id)
-        undoable(scope, snack, store, "Deleted: ${item.text}", snap)
+        undoable(scope, snack, store, if (item.text.isEmpty()) "Deleted blank line" else "Deleted: ${item.text}", snap)
     }
-    // Dragging: swap with a neighbour once the row passes half of it. List positions equal store positions
-    // here because drag is only on when nothing is filtered.
-    fun trySwap(id: Long) {
-        val idx = store.items.indexOfFirst { it.id == id }
-        if (idx < 0) return
-        val nextH = store.items.getOrNull(idx + 1)?.let { heights[it.id] }?.toFloat() ?: rowPx
-        val prevH = store.items.getOrNull(idx - 1)?.let { heights[it.id] }?.toFloat() ?: rowPx
-        val target = when {
-            dragOffset > nextH / 2 && idx + 1 < store.firstDoneIndex() -> idx + 1
-            dragOffset < -prevH / 2 && idx > 0 -> idx - 1
-            else -> return
-        }
-        // The list holds on to its first visible row; keep the view still when that row takes part in the swap.
-        val first = listState.firstVisibleItemIndex
-        val firstOffset = listState.firstVisibleItemScrollOffset
-        store.swap(idx, target)
-        dragOffset += if (target > idx) -nextH else prevH
-        if (idx == first || target == first) scope.launch { listState.scrollToItem(first, firstOffset) }
-    }
-
-    // Auto-scroll while a dragged row is held near the top or bottom edge; faster the closer it gets.
-    val edgePx = with(LocalDensity.current) { 56.dp.toPx() }
-    val maxStep = with(LocalDensity.current) { 14.dp.toPx() }
-    LaunchedEffect(draggingId) {
-        val id = draggingId ?: return@LaunchedEffect
-        while (isActive && draggingId == id) {
-            val info = listState.layoutInfo
-            val row = info.visibleItemsInfo.firstOrNull { it.key == id }
-            if (row != null) {
-                val top = row.offset + dragOffset - info.viewportStartOffset
-                val bottom = row.offset + row.size + dragOffset
-                val step = when {
-                    top < edgePx -> -maxStep * ((edgePx - top) / edgePx).coerceIn(0f, 1f)
-                    bottom > info.viewportEndOffset - edgePx ->
-                        maxStep * ((bottom - (info.viewportEndOffset - edgePx)) / edgePx).coerceIn(0f, 1f)
-                    else -> 0f
-                }
-                if (step != 0f) {
-                    val used = listState.scrollBy(step)
-                    dragOffset += used
-                    trySwap(id)
-                }
-            }
-            withFrameNanos { }
-        }
+    // Drag to reorder uses the Reorderable library: it handles auto-scroll at the edges, long drags and the
+    // list's first row. Only open items are reorderable; positions are looked up by key, saved on release.
+    val reorder = rememberReorderableLazyListState(listState) { from, to ->
+        val a = from.key as? Long ?: return@rememberReorderableLazyListState
+        val b = to.key as? Long ?: return@rememberReorderableLazyListState
+        store.move(a, b)
     }
 
     // After adding: jump to the top so the new item is in view, and flash it briefly.
@@ -395,7 +347,12 @@ fun ListScreen(
     // Duplicate warning: same text (ignoring case and spaces) already open -> not added unless "ADD ANYWAY";
     // already in Done -> offer to bring it back instead.
     fun addDraft() {
-        if (draft.isBlank()) return
+        if (draft.isBlank()) {
+            // Empty Add puts in a blank line, used to split a long list into chunks.
+            draft = ""
+            showNew(store.addBlank())
+            return
+        }
         val raw = draft
         val key = Store.splitTag(raw).first.lowercase().replace(Regex("""\s+"""), " ")
         val twin = store.items.firstOrNull { it.text.lowercase().replace(Regex("""\s+"""), " ") == key }
@@ -492,55 +449,53 @@ fun ListScreen(
 
         LazyColumn(Modifier.weight(1f).fillMaxWidth().imePadding(), state = listState) {
             items(open, key = { it.id }) { item ->
-                val dragging = draggingId == item.id
-                val handle = if (searching || tagFilter != null) null else Modifier.pointerInput(item.id, rowPx) {
-                    detectDragGestures(
-                        onDragStart = { draggingId = item.id; dragOffset = 0f },
-                        onDragEnd = { draggingId = null; dragOffset = 0f; store.save() },
-                        onDragCancel = { draggingId = null; dragOffset = 0f; store.save() },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            dragOffset += amount.y
-                            trySwap(item.id)
-                        },
-                    )
-                }
-                Box(
-                    Modifier
-                        .onSizeChanged { heights[item.id] = it.height }
-                        .zIndex(if (dragging) 1f else 0f)
-                        .graphicsLayer {
-                            translationY = if (dragging) dragOffset else 0f
-                            shadowElevation = if (dragging) 6f else 0f
-                        },
-                ) {
+                val canDrag = !searching && tagFilter == null
+                ReorderableItem(reorder, key = item.id, enabled = canDrag) { dragging ->
+                    val handle = if (canDrag) Modifier.draggableHandle(
+                        onDragStarted = { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) },
+                        onDragStopped = { store.save() },
+                    ) else null
                     val phase = ticking[item.id] ?: 0
                     androidx.compose.animation.AnimatedVisibility(
                         visible = phase < 2,
                         exit = fadeOut(tween(TICK_FADE_MS)) + shrinkVertically(tween(TICK_FADE_MS)),
                     ) {
-                        Box {
-                            ItemRow(
-                                item = if (phase > 0) item.copy(done = true) else item,
-                                lines = rowLines,
-                                flash = flashId == item.id,
-                                fs = fs, rowH = rowH,
-                                onTick = { tick(item) },
-                                onOpen = { editing = item },
-                                menu = listOf(
-                                    "Move to top" to { store.moveToTop(item.id) },
-                                    "Move to bottom" to { store.moveToBottom(item.id) },
-                                    "Share" to { shareText(context, item.text, item.text) },
-                                    "Delete" to { remove(item) },
-                                ),
-                                handle = handle,
-                                onTag = pickTag,
-                            )
+                        Box(Modifier.graphicsLayer { shadowElevation = if (dragging) 8f else 0f }) {
+                            if (item.text.isEmpty()) {
+                                // Blank line: a divider for splitting the list into chunks.
+                                BlankRow(
+                                    rowH = rowH,
+                                    lines = rowLines,
+                                    handle = handle,
+                                    menu = listOf(
+                                        "Move to top" to { store.moveToTop(item.id) },
+                                        "Move to bottom" to { store.moveToBottom(item.id) },
+                                        "Delete" to { remove(item) },
+                                    ),
+                                )
+                            } else {
+                                ItemRow(
+                                    item = if (phase > 0) item.copy(done = true) else item,
+                                    lines = rowLines,
+                                    flash = flashId == item.id,
+                                    fs = fs, rowH = rowH,
+                                    onTick = { tick(item) },
+                                    onOpen = { editing = item },
+                                    menu = listOf(
+                                        "Move to top" to { store.moveToTop(item.id) },
+                                        "Move to bottom" to { store.moveToBottom(item.id) },
+                                        "Share" to { shareText(context, item.text, item.text) },
+                                        "Delete" to { remove(item) },
+                                    ),
+                                    handle = handle,
+                                    onTag = pickTag,
+                                )
+                            }
                         }
                     }
                 }
             }
-            if (open.isEmpty()) {
+            if (open.none { it.text.isNotEmpty() }) {
                 item(key = "empty") {
                     Text(
                         if (query.isNotBlank() || tagFilter != null) "No matches" else "Nothing to do 🎉",
@@ -594,6 +549,37 @@ fun ListScreen(
             },
             onDelete = { editing = null; remove(item) },
         )
+    }
+}
+
+@Composable
+fun BlankRow(rowH: Dp, lines: Boolean, handle: Modifier?, menu: List<Pair<String, () -> Unit>>) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().height(rowH * 0.75f).background(Color.White)
+            .then(
+                if (lines) Modifier.drawBehind {
+                    val y = size.height - 0.5f
+                    drawLine(Color(0xFFF0F1F3), Offset(12.dp.toPx(), y), Offset(size.width, y), strokeWidth = 1f)
+                } else Modifier,
+            )
+            .combinedClickable(onClick = {}, onLongClick = { menuOpen = true }),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            for ((label, action) in menu) {
+                DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; action() })
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (handle != null) {
+            Icon(
+                Icons.Filled.Menu,
+                contentDescription = "Drag blank line",
+                tint = Color(0xFFE1E4E8),
+                modifier = handle.width(36.dp).fillMaxHeight().padding(horizontal = 10.dp, vertical = 3.dp),
+            )
+        }
     }
 }
 

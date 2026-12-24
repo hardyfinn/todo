@@ -16,8 +16,8 @@ android {
         applicationId = "com.hardyfinn.todotxt"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
     }
 
     signingConfigs {
@@ -58,4 +58,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.core:core-ktx:1.16.0")
+    // Drag-to-reorder for LazyColumn (auto-scroll, long drags, first-row handling). Apache 2.0.
+    implementation("sh.calvin.reorderable:reorderable:2.5.1")
 }
