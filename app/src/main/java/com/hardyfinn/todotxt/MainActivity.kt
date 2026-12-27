@@ -2,7 +2,9 @@
 
 package com.hardyfinn.todotxt
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.widget.Toast
 import android.content.SharedPreferences
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DropdownMenu
@@ -92,6 +95,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -130,9 +136,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var store: Store
     /** Bumped by the "Add item" app-icon shortcut; the list then focuses the add bar. */
     private val addRequests = androidx.compose.runtime.mutableIntStateOf(0)
+    /** Bumped by the "Speak item" shortcut; the list then starts listening straight away. */
+    private val speakRequests = androidx.compose.runtime.mutableIntStateOf(0)
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.action == ACTION_ADD) {
+        if (intent?.action == ACTION_SPEAK) {
+            speakRequests.intValue++
+            intent.action = null
+        } else if (intent?.action == ACTION_ADD) {
             addRequests.intValue++
             intent.action = null
         } else {
@@ -180,7 +191,7 @@ class MainActivity : ComponentActivity() {
                     surfaceContainerLow = Color.White,
                 ),
             ) {
-                App(store, prefs, addRequests.intValue)
+                App(store, prefs, addRequests.intValue, speakRequests.intValue)
             }
         }
     }
@@ -192,19 +203,20 @@ private const val TICK_HOLD_MS = 600L     // struck-through row stays this long 
 private const val TICK_FADE_MS = 250      // then fades and shrinks away (0 = no animation)
 
 private const val ACTION_ADD = "com.hardyfinn.todotxt.ADD"
+private const val ACTION_SPEAK = "com.hardyfinn.todotxt.SPEAK"
 private const val KEY_CLEAR = "clearDays"
 private const val KEY_SIZE = "textSize"
 private const val KEY_LINES = "rowLines"
 
 @Composable
-fun App(store: Store, prefs: SharedPreferences, addRequest: Int) {
+fun App(store: Store, prefs: SharedPreferences, addRequest: Int, speakRequest: Int) {
     var onSettings by remember { mutableStateOf(false) }
     var textSize by remember { mutableIntStateOf(prefs.getInt(KEY_SIZE, 1)) }
     var rowLines by remember { mutableStateOf(prefs.getBoolean(KEY_LINES, false)) }
     var clearDays by remember { mutableIntStateOf(prefs.getInt(KEY_CLEAR, 7)) }
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(addRequest) { if (addRequest > 0) onSettings = false }
+    LaunchedEffect(addRequest, speakRequest) { if (addRequest > 0 || speakRequest > 0) onSettings = false }
 
     Scaffold(
         containerColor = Color.White,
@@ -229,7 +241,7 @@ fun App(store: Store, prefs: SharedPreferences, addRequest: Int) {
                     say = { msg -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(msg) } },
                 )
             } else {
-                ListScreen(store, textSize, rowLines, snack, scope, addRequest, onSettings = { onSettings = true })
+                ListScreen(store, textSize, rowLines, snack, scope, addRequest, speakRequest, onSettings = { onSettings = true })
             }
         }
     }
@@ -252,6 +264,7 @@ fun ListScreen(
     snack: SnackbarHostState,
     scope: CoroutineScope,
     addRequest: Int,
+    speakRequest: Int,
     onSettings: () -> Unit,
 ) {
     val addFocus = remember { FocusRequester() }
@@ -342,6 +355,57 @@ fun ListScreen(
             delay(900)
             if (flashId == id) flashId = null
         }
+    }
+
+    // Voice: tap the mic, speak, tap again. Whisper runs on the phone; the item is added at the top (with Undo).
+    val voice = remember { Voice(context.applicationContext) }
+    var voiceState by remember { mutableIntStateOf(0) } // 0 idle, 1 listening, 2 writing
+    fun finishVoice() {
+        if (voiceState != 1) return
+        val audio = voice.stop()
+        voiceState = 2
+        scope.launch {
+            val text = runCatching { voice.transcribe(audio) }.getOrDefault("")
+            voiceState = 0
+            if (text.isBlank()) {
+                snack.currentSnackbarData?.dismiss()
+                snack.showSnackbar("Didn't catch that")
+                return@launch
+            }
+            val snap = store.snapshot()
+            val id = store.add(text, tagFilter.orEmpty())
+            showNew(id)
+            undoable(scope, snack, store, "Added: " + Store.splitTag(text).first, snap)
+        }
+    }
+    fun startVoice() {
+        if (voiceState != 0) return
+        if (voice.start()) {
+            voiceState = 1
+            scope.launch { voice.prepare() } // load the model while you talk
+            scope.launch {                   // stops by itself after a minute
+                while (voiceState == 1 && voice.isRecording) delay(200)
+                if (voiceState == 1) finishVoice()
+            }
+        } else {
+            scope.launch { snack.showSnackbar("Microphone not available") }
+        }
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) startVoice() else scope.launch { snack.showSnackbar("Microphone permission is needed to speak items") }
+    }
+    fun onMic() {
+        when (voiceState) {
+            1 -> finishVoice()
+            0 -> if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                startVoice()
+            } else {
+                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+    LaunchedEffect(speakRequest) {
+        if (speakRequest > 0) { delay(250); onMic() }
     }
 
     // Duplicate warning: same text (ignoring case and spaces) already open -> not added unless "ADD ANYWAY";
@@ -438,11 +502,18 @@ fun ListScreen(
             SmallField(
                 value = draft,
                 onChange = { draft = it },
-                hint = "Add item  (#tag optional)",
+                hint = when (voiceState) { 1 -> "Listening… tap ■ when done"; 2 -> "Writing…"; else -> "Add item  (#tag optional)" },
                 fs = fs,
                 modifier = Modifier.weight(1f).focusRequester(addFocus),
                 onDone = { addDraft() },
             )
+            IconButton(onClick = { onMic() }, enabled = voiceState != 2) {
+                when (voiceState) {
+                    1 -> Box(Modifier.size(14.dp).background(Red, RoundedCornerShape(3.dp)))  // tap to stop
+                    2 -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Blue)
+                    else -> Icon(MicIcon, contentDescription = "Speak an item", tint = Grey)
+                }
+            }
             TextButton(onClick = { addDraft() }) { Text("Add", fontWeight = FontWeight.SemiBold) }
         }
         HorizontalDivider(color = Line)
@@ -855,3 +926,27 @@ fun shareText(context: Context, subject: String, text: String) {
     }
     context.startActivity(Intent.createChooser(send, "Share"))
 }
+
+/** Microphone icon (Material "mic" shape), drawn here to avoid the large extended-icons library. */
+val MicIcon: ImageVector = ImageVector.Builder("Mic", 24.dp, 24.dp, 24f, 24f).apply {
+    path(fill = SolidColor(Color.Black)) {
+        moveTo(12f, 14f)
+        curveTo(13.66f, 14f, 15f, 12.66f, 15f, 11f)
+        lineTo(15f, 5f)
+        curveTo(15f, 3.34f, 13.66f, 2f, 12f, 2f)
+        curveTo(10.34f, 2f, 9f, 3.34f, 9f, 5f)
+        lineTo(9f, 11f)
+        curveTo(9f, 12.66f, 10.34f, 14f, 12f, 14f)
+        close()
+        moveTo(17.3f, 11f)
+        curveTo(17.3f, 14f, 14.76f, 16.1f, 12f, 16.1f)
+        curveTo(9.24f, 16.1f, 6.7f, 14f, 6.7f, 11f)
+        lineTo(5f, 11f)
+        curveTo(5f, 14.41f, 7.72f, 17.23f, 11f, 17.72f)
+        lineTo(11f, 21f)
+        lineTo(13f, 21f)
+        lineTo(13f, 17.72f)
+        curveTo(16.28f, 17.24f, 19f, 14.42f, 19f, 11f)
+        close()
+    }
+}.build()

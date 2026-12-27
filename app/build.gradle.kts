@@ -16,8 +16,30 @@ android {
         applicationId = "com.hardyfinn.todotxt"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = 7
+        versionName = "1.6.0"
+
+        // Only 64-bit ARM phones (keeps the build small and fast).
+        ndk { abiFilters += "arm64-v8a" }
+        externalNativeBuild {
+            cmake {
+                // Whisper must be optimised even in the debug APK, or transcription is far too slow.
+                arguments += listOf("-DCMAKE_BUILD_TYPE=Release")
+                cppFlags += "-O3"
+                cFlags += "-O3"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
+    // The Whisper model (assets/ggml-base.en-q8_0.bin, fetched by CI) is copied out once; don't compress it.
+    androidResources {
+        noCompress += "bin"
     }
 
     signingConfigs {

@@ -10,4 +10,14 @@
             android:targetPackage="com.hardyfinn.todotxt"
             android:targetClass="com.hardyfinn.todotxt.MainActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="speak"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_mic"
+        android:shortcutShortLabel="@string/shortcut_speak">
+        <intent
+            android:action="com.hardyfinn.todotxt.SPEAK"
+            android:targetPackage="com.hardyfinn.todotxt"
+            android:targetClass="com.hardyfinn.todotxt.MainActivity" />
+    </shortcut>
 </shortcuts>

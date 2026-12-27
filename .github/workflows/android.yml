@@ -42,6 +42,22 @@ jobs:
       - name: Stop here on the weekly keep-alive run
         if: github.event_name == 'schedule'
         run: echo "signing key cache touched"
+      # Whisper speech model (MIT, ~80 MB), bundled into the APK; not kept in the repo.
+      - name: Restore Whisper model
+        if: github.event_name != 'schedule'
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/ggml-base.en-q8_0.bin
+          key: whisper-ggml-base.en-q8_0-v1
+      - name: Download Whisper model if missing
+        if: github.event_name != 'schedule'
+        run: |
+          mkdir -p app/src/main/assets
+          if [ ! -s app/src/main/assets/ggml-base.en-q8_0.bin ]; then
+            curl -fL --retry 3 -o app/src/main/assets/ggml-base.en-q8_0.bin \
+              https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q8_0.bin
+          fi
+          ls -la app/src/main/assets
       - name: Build debug APK
         if: github.event_name != 'schedule'
         run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug

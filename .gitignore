@@ -5,3 +5,6 @@ local.properties
 *.iml
 *.apk
 *.keystore
+app/src/main/assets/*.bin
+.cxx/
+app/.cxx/

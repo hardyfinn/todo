@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No permissions at all: no internet, no storage. Export/import use the system file picker. -->
+<!-- No internet, no storage permission. Export/import use the system file picker.
+     Microphone only for speaking items; audio is transcribed on the phone (Whisper) and never stored. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
