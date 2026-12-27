@@ -9,6 +9,7 @@
 - Ticking an item moves it to a foldable **Done** section below the list (most recent first), with a 4 s Undo bar. Unticking returns it to the top.
 - No home-screen widget.
 - Local storage only. No account, no sync, no INTERNET permission.
+- Optional (1.7.0): a one-way copy of the list to a file picked once, such as in Google Drive. Written about 2 seconds after a change and when leaving the app; never read back.
 
 ## Screens
 1. **List**: header (title "To do", open/done counts, search, menu). Add bar directly under the header: type and press Enter. `#word` at the end of the text sets the tag. Rows: checkbox (36 px tap area), text, tag, drag handle.

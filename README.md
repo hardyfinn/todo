@@ -1,6 +1,6 @@
 # To do
 
-A compact, local-only Android to-do list. One list, dense rows, no accounts, no sync, no internet permission.
+A compact, local-only Android to-do list. One list, dense rows, no accounts, no internet permission. Optionally keeps a one-way copy in a file you pick, such as in Google Drive (Settings).
 
 - Design: [docs/DESIGN.md](docs/DESIGN.md)
 - Mockup: https://claude.ai/artifact/4z6h26CWQjMB9JNMZPyv1t (page "Chosen design")

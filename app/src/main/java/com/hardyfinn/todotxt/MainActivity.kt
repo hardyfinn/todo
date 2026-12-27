@@ -134,6 +134,7 @@ private val Red = Color(0xFFB91C1C)
 
 class MainActivity : ComponentActivity() {
     private lateinit var store: Store
+    private lateinit var driveCopy: DriveCopy
     /** Bumped by the "Add item" app-icon shortcut; the list then focuses the add bar. */
     private val addRequests = androidx.compose.runtime.mutableIntStateOf(0)
     /** Bumped by the "Speak item" shortcut; the list then starts listening straight away. */
@@ -166,6 +167,16 @@ class MainActivity : ComponentActivity() {
         intent.action = null
     }
 
+    override fun onStart() {
+        super.onStart()
+        driveCopy.flush()   // retries a copy that failed or was cut off last time
+    }
+
+    override fun onStop() {
+        driveCopy.flush()
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -179,6 +190,8 @@ class MainActivity : ComponentActivity() {
         )
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         store = Store(File(filesDir, "todo.txt"))
+        driveCopy = DriveCopy(applicationContext, prefs) { store.asText() }
+        store.onSaved = driveCopy::changed
         store.load()
         store.clearDone(prefs.getInt(KEY_CLEAR, 7))
         if (savedInstanceState == null) handleIntent(intent)
@@ -191,7 +204,7 @@ class MainActivity : ComponentActivity() {
                     surfaceContainerLow = Color.White,
                 ),
             ) {
-                App(store, prefs, addRequests.intValue, speakRequests.intValue)
+                App(store, prefs, driveCopy, addRequests.intValue, speakRequests.intValue)
             }
         }
     }
@@ -209,7 +222,7 @@ private const val KEY_SIZE = "textSize"
 private const val KEY_LINES = "rowLines"
 
 @Composable
-fun App(store: Store, prefs: SharedPreferences, addRequest: Int, speakRequest: Int) {
+fun App(store: Store, prefs: SharedPreferences, driveCopy: DriveCopy, addRequest: Int, speakRequest: Int) {
     var onSettings by remember { mutableStateOf(false) }
     var textSize by remember { mutableIntStateOf(prefs.getInt(KEY_SIZE, 1)) }
     var rowLines by remember { mutableStateOf(prefs.getBoolean(KEY_LINES, false)) }
@@ -227,6 +240,7 @@ fun App(store: Store, prefs: SharedPreferences, addRequest: Int, speakRequest: I
                 BackHandler { onSettings = false }
                 SettingsScreen(
                     store = store,
+                    driveCopy = driveCopy,
                     textSize = textSize,
                     clearDays = clearDays,
                     onTextSize = { textSize = it; prefs.edit().putInt(KEY_SIZE, it).apply() },
@@ -834,6 +848,7 @@ fun EditSheet(
 @Composable
 fun SettingsScreen(
     store: Store,
+    driveCopy: DriveCopy,
     textSize: Int,
     clearDays: Int,
     onTextSize: (Int) -> Unit,
@@ -857,6 +872,10 @@ fun SettingsScreen(
                 context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
             }.onSuccess { say("Imported ${store.import(it)} items") }.onFailure { say("Import failed") }
         }
+    }
+
+    val copyPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) driveCopy.turnOn(uri)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -887,13 +906,22 @@ fun SettingsScreen(
                 FilterChip(selected = rowLines, onClick = { onRowLines(true) }, label = { Text("Faint lines") })
             }
         }
+        ActionRow(
+            if (driveCopy.isOn) "Google Drive copy is on" else "Keep a copy in Google Drive",
+            driveCopy.status.ifEmpty { "Choose Drive once; the copy then follows every change" } +
+                if (driveCopy.isOn) " Tap to choose another file." else "",
+        ) { copyPicker.launch("todo.txt") }
+        if (driveCopy.isOn) {
+            ActionRow("Stop copying", "The file already in Drive stays there") { driveCopy.turnOff() }
+        }
         ActionRow("Export to file", "Saves the list as a .txt file wherever you choose") { exporter.launch("todo.txt") }
         ActionRow("Import from file", "Adds the lines of a .txt file to the top of the list") {
             importer.launch(arrayOf("text/*"))
         }
         Spacer(Modifier.weight(1f))
         Text(
-            "Stored only on this phone. No account, no sync, no internet permission.",
+            if (driveCopy.isOn) "Stored on this phone, with a copy in the file you chose. No internet permission."
+            else "Stored only on this phone. No account, no sync, no internet permission.",
             fontSize = 12.sp, color = Grey, modifier = Modifier.padding(16.dp),
         )
     }
