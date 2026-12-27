@@ -23,6 +23,9 @@ class Store(private val file: File) {
     val items = mutableStateListOf<Item>()
     private var nextId = 1L
 
+    /** Called after every save, for the optional copy in Google Drive. */
+    var onSaved: () -> Unit = {}
+
     val openItems: List<Item> get() = items.filter { !it.done }
     val doneItems: List<Item> get() = items.filter { it.done }
     val allTags: List<String> get() = items.map { it.tag }.filter { it.isNotEmpty() }.distinct().sorted()
@@ -45,6 +48,7 @@ class Store(private val file: File) {
             file.writeText(tmp.readText())
             tmp.delete()
         }
+        onSaved()
     }
 
     fun asText(): String = items.joinToString("") { format(it) + "\n" }
