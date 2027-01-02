@@ -422,8 +422,8 @@ fun ListScreen(
         if (speakRequest > 0) { delay(250); onMic() }
     }
 
-    // Duplicate warning: same text (ignoring case and spaces) already open -> not added unless "ADD ANYWAY";
-    // already in Done -> offer to bring it back instead.
+    // Duplicate warning: same text (ignoring case and spaces) already open -> not added unless "ADD ANYWAY".
+    // Already in Done (recurring things like "bins") -> brought straight back to the top, with Undo.
     fun addDraft() {
         if (draft.isBlank()) {
             // Empty Add puts in a blank line, used to split a long list into chunks.
@@ -439,15 +439,22 @@ fun ListScreen(
             showNew(store.add(raw, tagFilter.orEmpty()))
             return
         }
+        if (twin.done) {
+            val snap = store.snapshot()
+            store.toggle(twin.id)
+            showNew(twin.id)
+            undoable(scope, snack, store, "Brought back from Done: ${twin.text}", snap)
+            return
+        }
         scope.launch {
             snack.currentSnackbarData?.dismiss()
             val r = snack.showSnackbar(
-                if (twin.done) "In Done: ${twin.text}" else "Already on the list: ${twin.text}",
-                actionLabel = if (twin.done) "BRING BACK" else "ADD ANYWAY",
+                "Already on the list: ${twin.text}",
+                actionLabel = "ADD ANYWAY",
                 duration = SnackbarDuration.Short,
             )
             if (r == SnackbarResult.ActionPerformed) {
-                if (twin.done) { store.toggle(twin.id); showNew(twin.id) } else showNew(store.add(raw, tagFilter.orEmpty()))
+                showNew(store.add(raw, tagFilter.orEmpty()))
             }
         }
     }
@@ -922,8 +929,13 @@ fun SettingsScreen(
         Text(
             if (driveCopy.isOn) "Stored on this phone, with a copy in the file you chose. No internet permission."
             else "Stored only on this phone. No account, no sync, no internet permission.",
-            fontSize = 12.sp, color = Grey, modifier = Modifier.padding(16.dp),
+            fontSize = 12.sp, color = Grey, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
         )
+        val ctx = LocalContext.current
+        val version = remember {
+            runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+        }
+        Text("todo.txt $version", fontSize = 12.sp, color = Grey, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp))
     }
 }
 

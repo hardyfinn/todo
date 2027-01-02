@@ -16,8 +16,8 @@ android {
         applicationId = "com.hardyfinn.todotxt"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.7.0"
+        versionCode = 9
+        versionName = "1.8.0"
 
         // Only 64-bit ARM phones (keeps the build small and fast).
         ndk { abiFilters += "arm64-v8a" }
