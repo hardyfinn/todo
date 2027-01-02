@@ -422,7 +422,7 @@ fun ListScreen(
         if (speakRequest > 0) { delay(250); onMic() }
     }
 
-    // Duplicate warning: same text (ignoring case and spaces) already open -> not added unless "ADD ANYWAY".
+    // Same text (ignoring case and spaces) already open -> added again anyway, with a note and Undo.
     // Already in Done (recurring things like "bins") -> brought straight back to the top, with Undo.
     fun addDraft() {
         if (draft.isBlank()) {
@@ -446,17 +446,10 @@ fun ListScreen(
             undoable(scope, snack, store, "Brought back from Done: ${twin.text}", snap)
             return
         }
-        scope.launch {
-            snack.currentSnackbarData?.dismiss()
-            val r = snack.showSnackbar(
-                "Already on the list: ${twin.text}",
-                actionLabel = "ADD ANYWAY",
-                duration = SnackbarDuration.Short,
-            )
-            if (r == SnackbarResult.ActionPerformed) {
-                showNew(store.add(raw, tagFilter.orEmpty()))
-            }
-        }
+        // Already open: add it again anyway (Hardy wants repeats), just mention it.
+        val snap = store.snapshot()
+        showNew(store.add(raw, tagFilter.orEmpty()))
+        undoable(scope, snack, store, "Added again (already on the list)", snap)
     }
 
     Column(Modifier.fillMaxSize()) {
